@@ -10,6 +10,81 @@ const INK = "#1c2b36";
 const MUTED = "#5b6b78";
 const TRACK = "#e6ebef";
 
+// Line chart: one series over years, as an SVG polyline with axes.
+// points: [{ year, value }] where value may be null (a gap breaks the line).
+// opts: width, height, color, format (a function that prints a value).
+export function lineChart(points, opts = {}) {
+  const width = opts.width || 760;
+  const height = opts.height || 300;
+  const color = opts.color || BLUE;
+  const format = opts.format || ((v) => String(v));
+  const padL = 64, padR = 76, padT = 16, padB = 30;
+  const vals = points.map((p) => p.value).filter((v) => v !== null);
+  if (vals.length < 2) {
+    return `<p class="no-data">Not enough yearly values to draw a trend — the World Bank reports too few years for this series.</p>`;
+  }
+  let min = Math.min(...vals);
+  let max = Math.max(...vals);
+  if (min === max) { min -= 1; max += 1; }
+  const pad = (max - min) * 0.08;
+  min -= pad;
+  max += pad;
+  const n = points.length;
+  const x = (i) => padL + (i / (n - 1)) * (width - padL - padR);
+  const y = (v) => padT + (1 - (v - min) / (max - min)) * (height - padT - padB);
+  // Four horizontal gridlines with value labels.
+  let grid = "";
+  for (let g = 0; g <= 3; g++) {
+    const v = min + ((max - min) * g) / 3;
+    const gy = y(v);
+    grid += `<line x1="${padL}" y1="${gy.toFixed(1)}" x2="${width - padR}" y2="${gy.toFixed(1)}" stroke="${TRACK}" stroke-width="1" />` +
+      `<text x="${padL - 8}" y="${(gy + 4).toFixed(1)}" class="axis-label" text-anchor="end">${esc(format(v))}</text>`;
+  }
+  // Year labels on the x axis.
+  const years = points
+    .map((p, i) => `<text x="${x(i).toFixed(1)}" y="${height - 8}" class="axis-label" text-anchor="middle">${p.year}</text>`)
+    .join("");
+  // The line itself, broken wherever a year has no value.
+  let d = "";
+  let open = false;
+  points.forEach((p, i) => {
+    if (p.value === null) { open = false; return; }
+    d += (open ? " L" : "M") + x(i).toFixed(1) + "," + y(p.value).toFixed(1);
+    open = true;
+  });
+  const dots = points
+    .filter((p) => p.value !== null)
+    .map((p, i) => {
+      const idx = points.indexOf(p);
+      return `<circle cx="${x(idx).toFixed(1)}" cy="${y(p.value).toFixed(1)}" r="3.4" fill="${color}" />`;
+    })
+    .join("");
+  const first = points.find((p) => p.value !== null);
+  const last = [...points].reverse().find((p) => p.value !== null);
+  const firstLabel = `<text x="${(x(points.indexOf(first)) + 8).toFixed(1)}" y="${(y(first.value) - 8).toFixed(1)}" class="chart-value">${esc(format(first.value))}</text>`;
+  const lastLabel = `<text x="${(x(points.indexOf(last)) - 8).toFixed(1)}" y="${(y(last.value) - 8).toFixed(1)}" class="chart-value" text-anchor="end">${esc(format(last.value))}</text>`;
+  return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Line chart, ${points[0].year} to ${points[points.length - 1].year}">${grid}${years}<path d="${d}" fill="none" stroke="${color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" />${dots}${firstLabel}${lastLabel}</svg>`;
+}
+
+// Tiny sparkline: a series of values (may contain nulls) as one small SVG.
+// Bridges over gaps; returns "" when fewer than two values exist.
+export function sparkline(values, opts = {}) {
+  const width = opts.width || 120;
+  const height = opts.height || 32;
+  const pts = values.map((v, i) => [i, v]).filter(([, v]) => v !== null);
+  if (pts.length < 2) return "";
+  const vs = pts.map(([, v]) => v);
+  let min = Math.min(...vs);
+  let max = Math.max(...vs);
+  if (min === max) { min -= 1; max += 1; }
+  const n = values.length;
+  const x = (i) => (i / (n - 1)) * (width - 4) + 2;
+  const y = (v) => 3 + (1 - (v - min) / (max - min)) * (height - 6);
+  const d = pts.map(([i, v], k) => (k ? "L" : "M") + x(i).toFixed(1) + "," + y(v).toFixed(1)).join(" ");
+  const last = pts[pts.length - 1];
+  return `<svg class="sparkline" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Trend 2015 to 2024"><path d="${d}" fill="none" stroke="${BLUE}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" /><circle cx="${x(last[0]).toFixed(1)}" cy="${y(last[1]).toFixed(1)}" r="2.6" fill="${AMBER}" /></svg>`;
+}
+
 // Horizontal bars: one row per item.
 // items: [{ label, value, display, href, highlight }]
 // value is the number that sets the bar length; display is the printed text.

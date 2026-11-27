@@ -2,9 +2,42 @@
 // Each view is a function that takes the dataset and returns an HTML string.
 // The dataset rows are the compact arrays from data.js; COL names the columns.
 
-import { COL } from "./schema.js";
+import { COL, TREND_YEARS, TREND_KEYS } from "./schema.js";
 import { fmtInt, fmtCompact, fmtMoney, fmt1, fmtPct, fmtArea, fmtDensity, ordinal, esc } from "./format.js";
-import { hbars, pairedBars, vsWorld } from "./charts.js";
+import { hbars, pairedBars, vsWorld, lineChart, sparkline } from "./charts.js";
+
+// Position of each trend indicator inside a trends.js series.
+const TREND_INDEX = { pop: 0, gdp: 1, gdppc: 2, life: 3 };
+
+// Year-on-year change from a ten-year series: the latest non-null year
+// against the previous non-null year. Returns null when fewer than two
+// values exist (for the four places whose GDP is 2023, that is 2023 vs 2022).
+export function yoyOf(values) {
+  const idx = values.map((v, i) => (v === null ? -1 : i)).filter((i) => i >= 0);
+  if (idx.length < 2) return null;
+  const to = idx[idx.length - 1];
+  const from = idx[idx.length - 2];
+  const a = values[from];
+  const b = values[to];
+  if (!a) return null;
+  return { pct: (b - a) / a, fromYear: TREND_YEARS[from], toYear: TREND_YEARS[to] };
+}
+
+export function yoyText(yoy) {
+  if (!yoy) return "no earlier value";
+  const sign = yoy.pct >= 0 ? "+" : "";
+  return `${sign}${(yoy.pct * 100).toFixed(1)}% vs ${yoy.fromYear}`;
+}
+
+// Percent change over the whole 2015-2024 span, for the movers lists.
+function spanText(change, isYears) {
+  if (isYears) {
+    const sign = change >= 0 ? "+" : "";
+    return `${sign}${change.toFixed(1)} yrs`;
+  }
+  const sign = change >= 0 ? "+" : "";
+  return `${sign}${(change * 100).toFixed(1)}%`;
+}
 
 // Every indicator the site shows, in display order.
 export const INDICATORS = [
@@ -79,8 +112,39 @@ export function worldTotals(rows) {
   };
 }
 
-function statCard(label, value, sub) {
-  return `<div class="stat-card"><div class="stat-label">${esc(label)}</div><div class="stat-value">${value}</div><div class="stat-sub">${sub || ""}</div></div>`;
+function statCard(label, value, sub, extra) {
+  return `<div class="stat-card"><div class="stat-label">${esc(label)}</div><div class="stat-value">${value}</div>${extra || ""}<div class="stat-sub">${sub || ""}</div></div>`;
+}
+
+// The small trend line and year-on-year line inside a stat card, for the
+// four indicators that have a 2015-2024 series. Returns "" when the series
+// has too few values to say anything.
+function trendExtra(series) {
+  if (!series) return "";
+  const spark = sparkline(series);
+  const yoy = yoyOf(series);
+  if (!spark && !yoy) return "";
+  return `${spark}<div class="stat-yoy">${yoy ? yoyText(yoy) : "no earlier value"}</div>`;
+}
+
+// A world trend chart (line chart plus its caption) for one indicator key.
+// Exported so the home page pills can re-render it without a full reload.
+export function worldTrendChart(world, key) {
+  const ind = INDICATORS.find((x) => x.key === key);
+  const points = TREND_YEARS.map((year, i) => ({ year, value: world[key][i] }));
+  const chart = lineChart(points, { format: ind.chart });
+  const first = points.find((p) => p.value !== null);
+  const last = [...points].reverse().find((p) => p.value !== null);
+  const change = first && last && first.value ? (last.value - first.value) / first.value : null;
+  // The pandemic dip is real in GDP, GDP per capita and life expectancy
+  // (2020-2021 below 2019); population kept growing, so say so only when
+  // the numbers show it.
+  const dipped = world[key][5] < world[key][4] && world[key][6] < world[key][4];
+  const caption =
+    change === null
+      ? ""
+      : `<p>${ind.label} ${change >= 0 ? "grew" : "fell"} from ${ind.chart(first.value)} in ${first.year} to ${ind.chart(last.value)} in ${last.year} (${spanText(change, false)}).${dipped ? " The dip in 2020–2021 is the pandemic years, visible here in the world totals." : ""}</p>`;
+  return `<div class="chart-card" id="world-trend-chart">${chart}</div>${caption}`;
 }
 
 function sectionHead(title, blurb, link) {
@@ -105,7 +169,7 @@ function topList(rows, key, n, format) {
 }
 
 // ---------------------------------------------------------------- home
-export function homeView(rows) {
+export function homeView(rows, world, movers) {
   const totals = worldTotals(rows);
   const topPop = [...rows].sort((a, b) => b[COL.pop] - a[COL.pop]).slice(0, 10);
   const topGdp = [...rows].sort((a, b) => b[COL.gdp] - a[COL.gdp]).slice(0, 10);
@@ -129,6 +193,22 @@ export function homeView(rows) {
     const count = rows.filter((r) => r[COL.region] === region).length;
     return `<a class="region-card" href="#/rankings?region=${encodeURIComponent(region)}"><span class="region-name">${esc(region)}</span><span class="region-count">${count} countries</span></a>`;
   }).join("");
+  // Biggest movers 2015-2024: three columns, five countries each.
+  const byCode = new Map(rows.map((r) => [r[COL.code], r]));
+  const moverCol = (key, title, isYears, format) => {
+    const items = movers[key]
+      .map(([code, change, start, end]) => {
+        const row = byCode.get(code);
+        if (!row) return "";
+        return `<li><a href="${countryUrl(code)}">${esc(row[COL.name])}</a><span>${spanText(change, isYears)} · ${format(start)} → ${format(end)}</span></li>`;
+      })
+      .join("");
+    return `<div><h3>${esc(title)}</h3><ol class="leader-list">${items}</ol></div>`;
+  };
+  const trendPills = TREND_KEYS.map(
+    (key) =>
+      `<button type="button" class="trend-pill${key === "pop" ? " active" : ""}" data-ind="${key}">${esc(INDICATORS.find((x) => x.key === key).label)}</button>`
+  ).join("");
   return `
 <section class="hero">
   <p class="eyebrow">204 countries · World Bank 2024</p>
@@ -141,10 +221,23 @@ export function homeView(rows) {
   </div>
 </section>
 <section class="stat-grid">
-  ${statCard("World population", fmtCompact(totals.pop), "sum of all 204 countries")}
-  ${statCard("World GDP", fmtMoney(totals.gdp), "current US$, 2024")}
-  ${statCard("Median life expectancy", fmt1(totals.medianLife) + " years", "across 204 countries")}
-  ${statCard("Median GDP per capita", fmtMoney(totals.medianGdppc), "current US$, 2024")}
+  ${statCard("World population", fmtCompact(totals.pop), "sum of all 204 countries", trendExtra(world.pop))}
+  ${statCard("World GDP", fmtMoney(totals.gdp), "current US$, 2024", trendExtra(world.gdp))}
+  ${statCard("Median life expectancy", fmt1(totals.medianLife) + " years", "across 204 countries", trendExtra(world.life))}
+  ${statCard("Median GDP per capita", fmtMoney(totals.medianGdppc), "current US$, 2024", trendExtra(world.gdppc))}
+</section>
+<section>
+  ${sectionHead("The world in ten years", "World totals, 2015–2024. Pick an indicator to see its decade.", `<a class="more-link" href="#/trends">All trends →</a>`)}
+  <div class="trend-pills" id="world-trend-pills">${trendPills}</div>
+  <div id="world-trend-wrap">${worldTrendChart(world, "pop")}</div>
+</section>
+<section>
+  ${sectionHead("Biggest movers, 2015–2024", "The five fastest climbers of the decade, from the World Bank series 2015–2024.", `<a class="more-link" href="#/trends">See the trends →</a>`)}
+  <div class="leaders">
+    ${moverCol("pop", "Fastest-growing populations", false, fmtCompact)}
+    ${moverCol("gdp", "Fastest-growing economies", false, fmtMoney)}
+    ${moverCol("life", "Longest life gains", true, (n) => fmt1(n) + " yrs")}
+  </div>
 </section>
 <section>
   ${sectionHead("Largest populations", "The ten most populous countries in 2024.", `<a class="more-link" href="#/rankings?sort=pop">Full ranking →</a>`)}
@@ -236,12 +329,13 @@ export function rankingsView(rows, state) {
 }
 
 // ---------------------------------------------------------------- country
-export function countryView(rows, code) {
+export function countryView(rows, code, trends) {
   const row = rows.find((r) => r[COL.code] === code);
   if (!row) {
     return `<section><h1>Country not found</h1><p class="lede">There is no country with the code “${esc(code)}” in the dataset. <a href="#/rankings">Browse all 204 countries</a>.</p></section>`;
   }
   const totals = worldTotals(rows);
+  const seriesFor = (key) => (trends && trends[code] ? trends[code][TREND_INDEX[key]] : null);
   const cards = INDICATORS.map((ind) => {
     const v = indicatorValue(row, ind.key);
     const rank = rankOf(rows, code, ind.key);
@@ -250,7 +344,8 @@ export function countryView(rows, code) {
       rank === null
         ? ind.unit + " · no value reported"
         : ordinal(rank) + " of 204 · " + ind.unit + (ind.key === "gdp" && row[COL.gdpYear] !== 2024 ? " · " + row[COL.gdpYear] : "");
-    return statCard(ind.label, show, sub);
+    const extra = TREND_INDEX[ind.key] !== undefined ? trendExtra(seriesFor(ind.key)) : "";
+    return statCard(ind.label, show, sub, extra);
   }).join("");
   // Country against the world median, log scale for the big magnitudes.
   const vsRows = [
@@ -276,6 +371,18 @@ export function countryView(rows, code) {
     };
   });
   const chart = vsWorld(vsRows, row[COL.name]);
+  // Population trend 2015-2024, when the series has enough years.
+  const popSeries = seriesFor("pop");
+  const popPoints = popSeries
+    ? TREND_YEARS.map((year, i) => ({ year, value: popSeries[i] }))
+    : [];
+  const popChart =
+    popPoints.filter((p) => p.value !== null).length >= 2
+      ? `<h2>Population, 2015–2024</h2>
+  <p>Ten years of population, from the World Bank series. Every figure carries its year; a gap means the World Bank reports no value for that year.</p>
+  <div class="chart-card">${lineChart(popPoints, { format: fmtCompact })}</div>
+  <p><a class="more-link" href="#/trends?country=${esc(code)}&ind=pop">See all four trends for ${esc(row[COL.name])} →</a></p>`
+      : "";
   const peers = rows
     .filter((r) => r[COL.region] === row[COL.region] && r[COL.code] !== code)
     .sort((a, b) => Math.abs(a[COL.pop] - row[COL.pop]) - Math.abs(b[COL.pop] - row[COL.pop]))
@@ -295,6 +402,7 @@ export function countryView(rows, code) {
   <h2>${esc(row[COL.name])} against the world median</h2>
   <p>Each bar is scaled to the larger of the two values (log scale for population, GDP and area, so a country 100 times the median still fits). The grey bar is the median country.</p>
   <div class="chart-card">${chart}</div>
+  ${popChart}
   <div class="country-cols">
     <div>
       <h3>Where it ranks</h3>
@@ -369,6 +477,59 @@ export function compareView(rows, aCode, bCode) {
 </section>`;
 }
 
+// ---------------------------------------------------------------- trends
+export function trendsView(rows, trends, code, indKey) {
+  const byCode = new Map(rows.map((r) => [r[COL.code], r]));
+  const row = byCode.get(code) || byCode.get("USA");
+  const ind = INDICATORS.find((x) => x.key === indKey) || INDICATORS[0];
+  const options = [...rows]
+    .sort((x, y) => x[COL.name].localeCompare(y[COL.name]))
+    .map((r) => `<option value="${r[COL.code]}">${esc(r[COL.name])}</option>`)
+    .join("");
+  const pills = TREND_KEYS.map(
+    (key) =>
+      `<button type="button" class="trend-pill${key === ind.key ? " active" : ""}" data-ind="${key}">${esc(INDICATORS.find((x) => x.key === key).label)}</button>`
+  ).join("");
+  const series = trends && trends[row[COL.code]] ? trends[row[COL.code]][TREND_INDEX[ind.key]] : null;
+  let body = "";
+  if (!series || series.filter((v) => v !== null).length < 2) {
+    body = `<p class="no-data">The World Bank reports too few yearly values for ${esc(ind.label.toLowerCase())} in ${esc(row[COL.name])} to draw a trend.</p>`;
+  } else {
+    const points = TREND_YEARS.map((year, i) => ({ year, value: series[i] }));
+    const tableRows = points
+      .map((p, i) => {
+        const prev = i > 0 ? points[i - 1].value : null;
+        const change =
+          p.value !== null && prev !== null && prev
+            ? `${p.value >= prev ? "+" : ""}${(((p.value - prev) / prev) * 100).toFixed(1)}%`
+            : "—";
+        return `<tr><td class="num">${p.year}</td><td class="num">${p.value === null ? "—" : ind.format(p.value, row)}</td><td class="num">${change}</td></tr>`;
+      })
+      .join("");
+    body = `<div class="chart-card">${lineChart(points, { format: ind.chart })}</div>
+  <div class="table-wrap">
+    <table class="rank-table">
+      <thead><tr><th class="num">Year</th><th class="num">${esc(ind.label)}</th><th class="num">Change vs previous year</th></tr></thead>
+      <tbody>${tableRows}</tbody>
+    </table>
+  </div>`;
+  }
+  return `
+<section>
+  <h1>Trends, 2015–2024</h1>
+  <p class="lede">Ten years of ${esc(ind.label.toLowerCase())} for ${esc(row[COL.name])}, from the World Bank series. Pick another country or indicator to see its decade.</p>
+  <div class="trend-controls">
+    <label>Country
+      <select id="trend-country">${options.replace(`value="${row[COL.code]}"`, `value="${row[COL.code]}" selected`)}</select>
+    </label>
+  </div>
+  <div class="trend-pills" id="trend-pills">${pills}</div>
+  ${body}
+  <p><a class="more-link" href="${countryUrl(row[COL.code])}">${esc(row[COL.name])} in full →</a></p>
+  <p class="source-note">Series: World Bank, World Development Indicators, 2015–2024. A dash means the World Bank reports no value for that year. See <a href="#/sources">Sources &amp; methods</a>.</p>
+</section>`;
+}
+
 // ---------------------------------------------------------------- sources
 export function sourcesView(rows) {
   const totals = worldTotals(rows);
@@ -389,10 +550,12 @@ export function sourcesView(rows) {
     <li><strong>Urban population</strong> — share of the population living in urban areas, percent, 2024.</li>
     <li><strong>Internet users</strong> — share of the population using the internet, percent, 2024.</li>
   </ul>
+  <h2>Trends, 2015–2024</h2>
+  <p>The Trends page, the sparklines and the year-on-year changes draw on the same World Development Indicators figures for 2015 to 2024, for population, GDP, GDP per capita and life expectancy. The series was read on 27 November 2026. A year-on-year change compares the latest year the World Bank reports with the year before it (for the four places whose GDP is 2023, that is 2023 against 2022). The world totals on the home page carry those four places' 2023 GDP and GDP per capita forward into 2024, so the trend ends where the home page totals stand; the four places are Channel Islands, Isle of Man, Greenland and San Marino.</p>
   <h2>Coverage</h2>
   <p>The site covers ${rows.length} countries and territories — every place the World Bank reports population, GDP and life expectancy for. World totals on the home page are the sums of those ${rows.length} places: world population ${fmtCompact(totals.pop)} and world GDP ${fmtMoney(totals.gdp)}. A dash in a table means the World Bank reports no value for that indicator (most often internet use in small territories).</p>
   <h2>How the site works</h2>
-  <p>This is a static site: every page, figure and chart is a file shipped with it, and it makes no network request at all. The dataset loads after the first paint so the page appears at once. Rankings sort in your browser; nothing you type leaves your device.</p>
+  <p>This is a static site: every page, figure and chart is a file shipped with it, and it makes no network request at all. The dataset loads after the first paint so the page appears at once, and the ten-year series loads only when a page needs it (a country page or the Trends page), so it does not slow the first load. Rankings sort in your browser; nothing you type leaves your device.</p>
   <p><a class="more-link" href="#/">Back to the home page →</a></p>
 </section>`;
 }

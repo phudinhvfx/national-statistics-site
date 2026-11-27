@@ -214,3 +214,32 @@ export const COUNTRIES = [
 ["NRU","Naoero","East Asia & Pacific",11947,167833415,14048.2,62.3,21,100,83.0,2024],
 ["TUV","Tuvalu","East Asia & Pacific",9646,56752266,5883.5,67.3,26,64.7,null,2024],
 ];
+
+// World totals by year, 2015-2024, from the same World Development
+// Indicators figures (sums for population and GDP, medians across countries
+// for GDP per capita and life expectancy). These forty numbers are the only
+// trend data the home page needs at once, so they live here instead of in
+// the lazy trends module. The four places whose GDP is 2023 (Channel
+// Islands, Isle of Man, Greenland, San Marino — the latest the World Bank
+// reports) carry their 2023 GDP and GDP per capita forward into 2024 here,
+// so the 2024 endpoints match the home page totals exactly.
+export const WORLD_TRENDS = {
+  years: [2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024],
+  pop: [7315493621, 7402012157, 7486969460, 7567973237, 7646729476, 7721321789, 7785270320, 7852389774, 7923703755, 7998802957],
+  gdp: [75114471562288, 76370450261152, 81340733949128, 86518515711444, 87994561851371, 85531975738430, 97802540229762, 101875590500191, 106374575148853, 110646187610534],
+  gdppc: [6126.7, 5938.7, 6446.3, 6865.6, 6761.5, 6131.8, 7000.4, 7597.8, 7862, 8378.2],
+  life: [73.5, 73.7, 74, 74, 74.1, 72.9, 72, 74.2, 74.5, 74.7],
+};
+
+// Biggest movers, 2015 to 2024, computed from the same series: the five
+// fastest-growing populations and economies (percent change, only places
+// with at least a million people or a billion dollars of GDP in 2015, so
+// tiny places cannot top the list on a small base) and the five largest
+// gains in life expectancy (years). Each row is [code, change, 2015 value,
+// 2024 value]; change is a fraction for population and GDP, years for life
+// expectancy.
+export const MOVERS = {
+  pop: [["TCD", 0.386, 14647621, 20299123], ["SOM", 0.377, 13806963, 19009151], ["NER", 0.356, 19939498, 27032412], ["COD", 0.348, 81035531, 109276265], ["AGO", 0.345, 28157798, 37885849]],
+  gdp: [["GUY", 4.763, 4279840193.7, 24662714628.3], ["GIN", 1.844, 8794201742.8, 25008678293.4], ["KGZ", 1.72, 6678177511.7, 18161630698.9], ["ARM", 1.459, 10553337518.4, 25955275380], ["ETH", 1.411, 62103418181.8, 149740297952.4]],
+  life: [["SWZ", 9.3, 54.9, 64.3], ["NAM", 7.5, 60, 67.5], ["SLE", 6.5, 55.5, 62], ["BWA", 6.1, 63.2, 69.3], ["LSO", 6, 51.8, 57.8]],
+};

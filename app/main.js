@@ -4,14 +4,28 @@
 // for the current hash route and wires up the controls on each page.
 
 import { COL, META } from "./schema.js";
-import { homeView, rankingsView, rankRows, countryView, compareView, sourcesView, countryUrl } from "./views.js";
+import { homeView, rankingsView, rankRows, countryView, compareView, trendsView, sourcesView, countryUrl, worldTrendChart } from "./views.js";
 import { esc } from "./format.js";
 
 const view = document.getElementById("view");
 const navLinks = [...document.querySelectorAll("[data-route]")];
 
 let rows = null;
+let world = null;
+let movers = null;
+let trendsData = null;
+let renderToken = 0;
 let rankState = { sort: "pop", dir: "desc", region: "", query: "" };
+
+// The ten-year series is a separate module on purpose: it loads only when
+// a page needs trends, so it stays out of the first load.
+async function loadTrends() {
+  if (!trendsData) {
+    const mod = await import("./trends.js");
+    trendsData = mod.TRENDS;
+  }
+  return trendsData;
+}
 
 // Parse "#/rankings?sort=gdp&region=..." into { path, query }.
 function parseHash() {
@@ -110,15 +124,50 @@ function wireCompare() {
   }
 }
 
-function render() {
+// Trends controls: changing either updates the hash, which re-renders.
+function wireTrends() {
+  const country = document.getElementById("trend-country");
+  const pills = document.getElementById("trend-pills");
+  if (!country || !pills) return;
+  const ind = () => {
+    const active = pills.querySelector(".trend-pill.active");
+    return active ? active.getAttribute("data-ind") : "pop";
+  };
+  country.addEventListener("change", () => {
+    location.hash = "#/trends?country=" + country.value + "&ind=" + ind();
+  });
+  pills.querySelectorAll(".trend-pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      location.hash = "#/trends?country=" + country.value + "&ind=" + pill.getAttribute("data-ind");
+    });
+  });
+}
+
+// Home world-trend pills: swap the chart in place, no re-render.
+function wireHomeTrends() {
+  const pills = document.getElementById("world-trend-pills");
+  const wrap = document.getElementById("world-trend-wrap");
+  if (!pills || !wrap || !world) return;
+  pills.querySelectorAll(".trend-pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      pills.querySelectorAll(".trend-pill").forEach((p) => p.classList.remove("active"));
+      pill.classList.add("active");
+      wrap.innerHTML = worldTrendChart(world, pill.getAttribute("data-ind"));
+    });
+  });
+}
+
+async function render() {
   if (!rows) return;
+  const token = ++renderToken;
   const { path, query } = parseHash();
   const [route, ...rest] = path.split("/");
   setActiveNav(route);
   if (route === "" || route === "home") {
     document.title = "Nations in Numbers — National statistics for every country";
-    view.innerHTML = homeView(rows);
+    view.innerHTML = homeView(rows, world, movers);
     wireHomeSearch();
+    wireHomeTrends();
   } else if (route === "rankings") {
     rankState.sort = query.get("sort") || rankState.sort;
     rankState.region = query.get("region") || "";
@@ -129,7 +178,17 @@ function render() {
     const code = (query.get("code") || rest[0] || "").toUpperCase();
     const found = rows.find((r) => r[COL.code] === code);
     document.title = (found ? found[COL.name] : "Country not found") + " — Nations in Numbers";
-    view.innerHTML = countryView(rows, code);
+    const trends = await loadTrends();
+    if (token !== renderToken) return;
+    view.innerHTML = countryView(rows, code, trends);
+  } else if (route === "trends") {
+    const code = (query.get("country") || "USA").toUpperCase();
+    const ind = query.get("ind") || "pop";
+    document.title = "Trends, 2015–2024 — Nations in Numbers";
+    const trends = await loadTrends();
+    if (token !== renderToken) return;
+    view.innerHTML = trendsView(rows, trends, code, ind);
+    wireTrends();
   } else if (route === "compare") {
     document.title = "Compare countries — Nations in Numbers";
     view.innerHTML = compareView(rows, query.get("a") || "USA", query.get("b") || "CHN");
@@ -139,8 +198,9 @@ function render() {
     view.innerHTML = sourcesView(rows);
   } else {
     document.title = "Nations in Numbers — National statistics for every country";
-    view.innerHTML = homeView(rows);
+    view.innerHTML = homeView(rows, world, movers);
     wireHomeSearch();
+    wireHomeTrends();
   }
   window.scrollTo(0, 0);
 }
@@ -151,6 +211,8 @@ async function boot() {
   view.innerHTML = `<p class="loading">Loading ${META.countries} countries…</p>`;
   const mod = await import("./data.js");
   rows = mod.COUNTRIES;
+  world = mod.WORLD_TRENDS;
+  movers = mod.MOVERS;
   render();
   window.addEventListener("hashchange", render);
 }

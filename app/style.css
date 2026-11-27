@@ -87,6 +87,26 @@ main { padding: 28px 0 40px; min-height: 60vh; }
 .stat-label { font-size: 0.85rem; color: var(--muted); font-weight: 600; }
 .stat-value { font-family: Georgia, "Times New Roman", serif; font-size: 1.9rem; font-weight: 700; margin: 4px 0; }
 .stat-sub { font-size: 0.85rem; color: var(--muted); }
+.stat-yoy { font-size: 0.85rem; color: var(--muted); margin-top: 2px; }
+.sparkline { display: block; margin: 8px 0 2px; }
+
+/* Trends */
+.trend-pills { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 4px; }
+.trend-pill {
+  padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px;
+  background: #fff; cursor: pointer; font: inherit; font-size: 0.95rem;
+  font-weight: 600; color: var(--ink);
+}
+.trend-pill:hover { border-color: var(--blue); }
+.trend-pill.active { background: var(--navy); color: #fff; border-color: var(--navy); }
+.trend-controls { display: flex; gap: 14px; flex-wrap: wrap; align-items: end; margin: 16px 0; }
+.trend-controls label { font-weight: 600; font-size: 0.95rem; }
+.trend-controls select {
+  display: block; margin-top: 4px; padding: 9px 10px; font-size: 1rem; max-width: 280px;
+  border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink);
+}
+.axis-label { font-size: 11px; fill: var(--muted); font-family: inherit; }
+.no-data { color: var(--muted); }
 
 /* Sections */
 .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }

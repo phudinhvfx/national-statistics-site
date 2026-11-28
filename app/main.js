@@ -18,10 +18,16 @@ let renderToken = 0;
 let rankState = { sort: "pop", dir: "desc", region: "", query: "" };
 
 // The ten-year series is a separate module on purpose: it loads only when
-// a page needs trends, so it stays out of the first load.
+// a page needs trends, so it stays out of the first load. GDP is stored in
+// trends.js in millions of dollars to keep that file small; scale it back
+// here, so every reader sees current US dollars, as the World Bank reports.
 async function loadTrends() {
   if (!trendsData) {
     const mod = await import("./trends.js");
+    for (const code in mod.TRENDS) {
+      const s = mod.TRENDS[code];
+      s[1] = s[1].map((v) => (v === null ? null : v * 1e6));
+    }
     trendsData = mod.TRENDS;
   }
   return trendsData;
@@ -74,7 +80,8 @@ function wireHomeSearch() {
 
 // Rankings controls: search and region filter re-render the table body only,
 // so the input keeps focus; column headers re-sort the whole table.
-function wireRankings() {
+// trends is the lazy series, for the population sparkline column.
+function wireRankings(trends) {
   const query = document.getElementById("rank-query");
   const region = document.getElementById("rank-region");
   const body = document.getElementById("rank-body");
@@ -83,7 +90,7 @@ function wireRankings() {
   const refresh = () => {
     rankState.query = query.value;
     rankState.region = region.value;
-    const { html, count: n } = rankRows(rows, rankState.sort, rankState.dir, rankState.region, rankState.query);
+    const { html, count: n } = rankRows(rows, rankState.sort, rankState.dir, rankState.region, rankState.query, trends);
     body.innerHTML = html;
     if (count) count.textContent = String(n);
   };
@@ -172,8 +179,10 @@ async function render() {
     rankState.sort = query.get("sort") || rankState.sort;
     rankState.region = query.get("region") || "";
     document.title = "Rankings — Nations in Numbers";
-    view.innerHTML = rankingsView(rows, rankState);
-    wireRankings();
+    const trends = await loadTrends();
+    if (token !== renderToken) return;
+    view.innerHTML = rankingsView(rows, rankState, trends);
+    wireRankings(trends);
   } else if (route === "country") {
     const code = (query.get("code") || rest[0] || "").toUpperCase();
     const found = rows.find((r) => r[COL.code] === code);
@@ -191,7 +200,9 @@ async function render() {
     wireTrends();
   } else if (route === "compare") {
     document.title = "Compare countries — Nations in Numbers";
-    view.innerHTML = compareView(rows, query.get("a") || "USA", query.get("b") || "CHN");
+    const trends = await loadTrends();
+    if (token !== renderToken) return;
+    view.innerHTML = compareView(rows, query.get("a") || "USA", query.get("b") || "CHN", trends);
     wireCompare();
   } else if (route === "sources") {
     document.title = "Sources & methods — Nations in Numbers";
